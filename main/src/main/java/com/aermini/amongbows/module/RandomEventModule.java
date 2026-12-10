@@ -19,6 +19,9 @@ import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.UUID;
 
 public class RandomEventModule {
@@ -29,7 +32,7 @@ public class RandomEventModule {
     private long weakUntil;
     private long truthStart = -1;
     private int truthUses;
-    private final List<UUID> weakGranted = new ArrayList<>();
+    private final Map<UUID, Integer> pendingArrows = new HashMap<>();
 
     public RandomEventModule(Game game) {
         this.game = game;
@@ -41,7 +44,7 @@ public class RandomEventModule {
         weakUntil = 0;
         truthStart = -1;
         truthUses = 0;
-        weakGranted.clear();
+        pendingArrows.clear();
     }
 
     public boolean isWeakArrow() {
@@ -54,25 +57,31 @@ public class RandomEventModule {
     }
 
     public void tick(long now) {
-        if (corrosionUntil > now && now >= nextCorrosionAt) {
+        while (nextCorrosionAt > 0 && nextCorrosionAt <= corrosionUntil && now >= nextCorrosionAt) {
+            nextCorrosionAt += 5000L;
             for (GamePlayer gp : game.allPlayers()) {
                 if (gp.state == PlayerState.LIVE) {
                     game.damage(gp, 1, InjuryType.DOT, null, null, null);
                 }
             }
-            nextCorrosionAt = now + 5000L;
         }
         if (weakUntil > 0 && now >= weakUntil) {
-            for (UUID uuid : weakGranted) {
-                GamePlayer gp = game.get(uuid);
-                if (gp == null) continue;
+            for (GamePlayer gp : game.allPlayers()) {
                 Player p = gp.player();
-                if (p != null) {
-                    GameItems.removeArrows(p, 3);
-                }
+                if (p != null) GameItems.clearTemporaryArrows(p);
             }
-            weakGranted.clear();
+            pendingArrows.clear();
             weakUntil = 0;
+        } else if (!pendingArrows.isEmpty()) {
+            Iterator<Map.Entry<UUID, Integer>> it = pendingArrows.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<UUID, Integer> entry = it.next();
+                GamePlayer gp = game.get(entry.getKey());
+                Player p = gp == null ? null : gp.player();
+                int left = p == null ? 0 : GameItems.giveTemporaryArrows(p, entry.getValue());
+                if (left == 0) it.remove();
+                else entry.setValue(left);
+            }
         }
     }
 
@@ -152,7 +161,13 @@ public class RandomEventModule {
             block = loc.clone().add(0, 1, 0).getBlock();
         }
         if (block.getType() != Material.AIR) return;
+        for (org.bukkit.block.BlockFace face : new org.bukkit.block.BlockFace[] {
+                org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH,
+                org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST}) {
+            if (block.getRelative(face).getType() == Material.CHEST) return;
+        }
         block.setType(Material.CHEST);
+        game.drops().trackChest(block);
         Chest chest = (Chest) block.getState();
         int count = 1 + game.random().nextInt(2);
         for (int i = 0; i < count; i++) {
@@ -183,12 +198,13 @@ public class RandomEventModule {
     private void weakArrow() {
         long now = System.currentTimeMillis();
         weakUntil = now + 15000L;
-        weakGranted.clear();
+        pendingArrows.clear();
         for (GamePlayer gp : game.allPlayers()) {
             Player p = gp.player();
             if (p == null) continue;
-            GameItems.addArrows(p, 3);
-            weakGranted.add(gp.uuid);
+            GameItems.clearTemporaryArrows(p);
+            int left = GameItems.giveTemporaryArrows(p, 3);
+            if (left > 0) pendingArrows.put(gp.uuid, left);
         }
         game.broadcast(game.prefix() + msg.t("&6[随机事件] 弱箭: &c15秒内所有伤害减半, 所有玩家获得3支临时箭矢"));
     }

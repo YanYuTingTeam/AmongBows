@@ -32,6 +32,7 @@ public class GamePlayer {
     public long stateUntil;
 
     public TeamColor jersey;
+    public boolean choseJersey;
     public SkillType armed;
     public boolean oneShot;
     public boolean drawing;

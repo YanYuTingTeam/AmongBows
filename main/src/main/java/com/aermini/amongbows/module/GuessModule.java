@@ -6,7 +6,6 @@ import com.aermini.amongbows.game.InjuryType;
 import com.aermini.amongbows.game.MarkType;
 import com.aermini.amongbows.game.PlayerState;
 import com.aermini.amongbows.game.TeamColor;
-import com.aermini.amongbows.utils.GameItems;
 import com.aermini.amongbows.utils.msg;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -49,7 +48,7 @@ public class GuessModule {
             if (op == null) continue;
             ItemStack head = new ItemStack(Material.SKULL_ITEM, 1, (short) 3);
             SkullMeta meta = (SkullMeta) head.getItemMeta();
-            meta.setDisplayName(msg.t((other.team != null ? game.lang().teamColor(other.team.color) : "&7") + other.name));
+            meta.setDisplayName(msg.t((other.jersey != null ? game.lang().teamColor(other.jersey) : "&7") + other.name));
             meta.setOwner(op.getName());
             head.setItemMeta(meta);
             inv.setItem(slot, head);
@@ -64,7 +63,8 @@ public class GuessModule {
         if (!(event.getWhoClicked() instanceof Player)) return;
         Player p = (Player) event.getWhoClicked();
         GamePlayer gp = game.get(p);
-        if (gp == null) return;
+        if (gp == null || gp.state != PlayerState.LIVE || event.getRawSlot() < 0
+            || event.getRawSlot() >= event.getView().getTopInventory().getSize()) return;
         String title = event.getView().getTitle();
         ItemStack clicked = event.getCurrentItem();
         if (clicked == null) return;
@@ -128,7 +128,7 @@ public class GuessModule {
         Player p = guesser.player();
         if (p == null) return;
         if (target.team != null && target.team.color == chosen) {
-            GameItems.addArrows(p, 1);
+            game.drops().giveArrows(p, 1);
             target.mark(MarkType.GUESSED, -1L);
             guesser.guessCdUntil = System.currentTimeMillis() + 5000L;
             p.sendMessage(game.prefix() + msg.t("&a猜测正确! &f" + target.name + " &a的真实队伍是 ")

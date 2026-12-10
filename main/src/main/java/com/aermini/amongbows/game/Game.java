@@ -246,8 +246,12 @@ public class Game {
         return gp.team != null && gp.jersey != gp.team.color && events.isTruthActive();
     }
 
+    public boolean acceptsPlayers() {
+        return phase == Phase.WAITING || phase == Phase.COUNTDOWN;
+    }
+
     public boolean join(Player p) {
-        if (get(p) != null) return false;
+        if (!acceptsPlayers() || get(p) != null) return false;
         if (players.size() >= map.playersMax) return false;
         GamePlayer gp = new GamePlayer(p.getUniqueId(), p.getName(), plugin.configs().defaultMaxHp());
         players.add(gp);
@@ -265,6 +269,12 @@ public class Game {
         if (phase != Phase.COUNTDOWN) return;
         phase = Phase.WAITING;
         broadcast(prefix() + msg.t("&c人数不足, 倒计时已取消"));
+    }
+
+    public boolean forceStart() {
+        if (!acceptsPlayers() || players.size() < 2) return false;
+        startGame();
+        return phase == Phase.PREPARE;
     }
 
     public void tick() {
@@ -323,6 +333,11 @@ public class Game {
             Player p = gp.player();
             if (p == null || !p.getWorld().equals(world)) continue;
             if (p.getLocation().getY() < map.underY) {
+                if (phase == Phase.PREPARE) {
+                    p.setFallDistance(0);
+                    p.teleport(spawnLoc());
+                    continue;
+                }
                 damage(gp, 5, InjuryType.VOID, null, null, null);
                 if (gp.state == PlayerState.LIVE) {
                     enterRelive(gp);
@@ -375,6 +390,7 @@ public class Game {
             gp.drawing = false;
             gp.guiOpen = false;
             gp.jersey = null;
+            gp.choseJersey = false;
             gp.bowCdUntil = 0;
             gp.jerseyCdUntil = 0;
             gp.guessCdUntil = 0;
@@ -391,14 +407,10 @@ public class Game {
             Location loc = spawnLoc().add(Math.cos(angle) * 3, 1, Math.sin(angle) * 3);
             p.teleport(loc);
             giveInitialItems(gp, n);
-            TeamColor randColor = TeamColor.values()[random.nextInt(TeamColor.values().length)];
-            jerseys.forceWear(gp, randColor);
             syncHealth(gp);
             p.sendMessage(prefix() + msg.t("&f你的真实队伍是: " + lang.teamName(gp.team.color)));
         }
-        if (world != null) {
-            world.setGameRuleValue("naturalRegeneration", "false");
-        }
+        plugin.manager().disableRegeneration(this, world);
         gameStartAt = System.currentTimeMillis();
         endAt = gameStartAt + map.time * 1000L;
         prepareLeft = 15;
@@ -415,7 +427,7 @@ public class Game {
         p.getInventory().setArmorContents(null);
         int arrows = 5 + playerCount / 2;
         p.getInventory().setItem(0, GameItems.bow(itemCfg.bowName(), itemCfg.bowLore()));
-        GameItems.addArrows(p, arrows);
+        drops.giveArrows(p, arrows);
         p.getInventory().setItem(2, GameItems.heal(2));
         p.getInventory().setItem(3, GameItems.guess());
         int slot = 4;
@@ -438,7 +450,7 @@ public class Game {
         nextDropAt = now + 30000L;
         nextEventAt = now + 90000L;
         for (GamePlayer gp : players) {
-            jerseys.forceWear(gp, gp.team.color);
+            if (!gp.choseJersey) jerseys.forceWear(gp, gp.team.color);
             gp.team.lastInjuryAt = now;
         }
     }
@@ -489,10 +501,7 @@ public class Game {
     public void finish(Team winner) {
         if (phase == Phase.ENDED || phase == Phase.WAITING) return;
         phase = Phase.ENDED;
-        World world = mapWorld();
-        if (world != null) {
-            world.setGameRuleValue("naturalRegeneration", "true");
-        }
+        plugin.manager().restoreRegeneration(this);
         Map<String, Object> args = baseArgs();
         if (winner != null) {
             Map<String, Object> winnerArgs = teamArgs(winner);
@@ -537,6 +546,7 @@ public class Game {
     }
 
     public void cleanup() {
+        plugin.manager().restoreRegeneration(this);
         for (GamePlayer gp : new ArrayList<>(players)) {
             Player p = gp.player();
             if (p != null) {
@@ -552,15 +562,14 @@ public class Game {
             gp.state = PlayerState.WAITING;
             gp.team = null;
         }
+        if (onCleanup != null) onCleanup.run();
         players.clear();
         teams.clear();
         phase = Phase.WAITING;
         gameStartAt = 0;
         endAt = 0;
         events.reset();
-        if (onCleanup != null) {
-            onCleanup.run();
-        }
+        drops.reset();
         board.renderAll(this);
     }
 
@@ -575,11 +584,11 @@ public class Game {
         if (p == null || gp.state != PlayerState.LIVE) return;
         long now = System.currentTimeMillis();
         if (now < gp.invincibleUntil) return;
-        if (gp.hp - amount <= 0 && takeAmulet(gp)) return;
         if (events.isWeakArrow()) {
             amount = Math.floor(amount / 2);
         }
-        if (amount <= 0) amount = 0;
+        if (amount <= 0) return;
+        if (gp.hp - amount <= 0 && takeAmulet(gp)) return;
         double overflow = Math.max(0, amount - gp.hp);
         gp.hp = Math.max(0, gp.hp - amount);
         if (type.injury && gp.team != null) {

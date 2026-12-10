@@ -7,6 +7,7 @@ import com.aermini.amongbows.game.InjuryType;
 import com.aermini.amongbows.game.MarkType;
 import com.aermini.amongbows.game.PlayerState;
 import com.aermini.amongbows.game.TeamColor;
+import com.aermini.amongbows.module.DropModule;
 import com.aermini.amongbows.utils.GameItems;
 import com.aermini.amongbows.utils.msg;
 import org.bukkit.Location;
@@ -19,6 +20,9 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.entity.ItemMergeEvent;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
@@ -31,6 +35,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerPickupItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.projectiles.ProjectileSource;
 
 public class PlayerListener implements Listener {
 
@@ -54,7 +59,8 @@ public class PlayerListener implements Listener {
     public void onDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player)) return;
         Player victim = (Player) event.getEntity();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(victim);
+        if (game == null) return;
         GamePlayer gp = game.get(victim);
         if (gp == null) return;
         event.setCancelled(true);
@@ -84,7 +90,8 @@ public class PlayerListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH)
     public void onInteract(PlayerInteractEvent event) {
         Player p = event.getPlayer();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(p);
+        if (game == null) return;
         GamePlayer gp = game.get(p);
         if (gp == null) return;
         ItemStack item = event.getItem();
@@ -99,7 +106,7 @@ public class PlayerListener implements Listener {
         Action action = event.getAction();
         if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
         String oid = GameItems.oidOf(item);
-        if (oid == null) return;
+        if (oid == null || GameItems.GAPPLE.equals(oid)) return;
         event.setCancelled(true);
         TeamColor jersey = GameItems.jerseyColor(oid);
         if (jersey != null) {
@@ -120,7 +127,8 @@ public class PlayerListener implements Listener {
     @EventHandler
     public void onInteractEntity(PlayerInteractEntityEvent event) {
         Player p = event.getPlayer();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(p);
+        if (game == null) return;
         if (game.get(p) == null) return;
         if (!(event.getRightClicked() instanceof Player)) return;
         ItemStack hand = p.getItemInHand();
@@ -133,11 +141,17 @@ public class PlayerListener implements Listener {
     @EventHandler
     public void onDrop(PlayerDropItemEvent event) {
         Player p = event.getPlayer();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(p);
+        if (game == null) return;
         GamePlayer gp = game.get(p);
         if (gp == null) return;
         String oid = GameItems.oidOf(event.getItemDrop().getItemStack());
-        if (oid == null) return;
+        if (oid == null) {
+            if (event.getItemDrop().getItemStack().getType() == org.bukkit.Material.ARROW) {
+                game.drops().track(event.getItemDrop());
+            }
+            return;
+        }
         if (oid.equals(GameItems.HEAL)) {
             game.heal().dropHeal(event);
             return;
@@ -145,10 +159,32 @@ public class PlayerListener implements Listener {
         event.setCancelled(true);
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
+    public void onMerge(ItemMergeEvent event) {
+        if (DropModule.owner(event.getEntity()) != DropModule.owner(event.getTarget())) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onHopperPickup(InventoryPickupItemEvent event) {
+        Game owner = DropModule.owner(event.getItem());
+        if (owner != null && owner != DropModule.chestOwner(event.getInventory().getHolder())) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBreakSupplyChest(BlockBreakEvent event) {
+        if (DropModule.owner(event.getBlock()) != null) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
     public void onPickup(PlayerPickupItemEvent event) {
         Player p = event.getPlayer();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(p);
+        Game owner = DropModule.owner(event.getItem());
+        if (owner != null && owner != game) {
+            event.setCancelled(true);
+            return;
+        }
+        if (game == null) return;
         GamePlayer gp = game.get(p);
         if (gp == null) return;
         ItemStack stack = event.getItem().getItemStack();
@@ -156,23 +192,12 @@ public class PlayerListener implements Listener {
         if (oid == null) return;
         event.setCancelled(true);
         switch (oid) {
-            case GameItems.SKILLPACK: {
+            case GameItems.SKILLPACK:
+            case GameItems.ARROWPACK:
+                if (gp.state != PlayerState.LIVE) return;
                 event.getItem().remove();
-                gp.personalPoints = Math.min(10, gp.personalPoints + 1);
-                if (gp.team != null) gp.team.points++;
-                p.sendMessage(game.prefix() + msg.t("&d技能点包: &f个人技能点+1, 队伍技能点+1"));
-                gp.mark(MarkType.GETITEM, 3000L);
-                game.firePickup(gp, oid);
+                game.drops().redeemPack(p, gp, oid, stack.getAmount());
                 return;
-            }
-            case GameItems.ARROWPACK: {
-                event.getItem().remove();
-                GameItems.addArrows(p, 3);
-                p.sendMessage(game.prefix() + msg.t("&f箭矢包: &a+3支箭"));
-                gp.mark(MarkType.GETITEM, 3000L);
-                game.firePickup(gp, oid);
-                return;
-            }
             case GameItems.HEAL: {
                 event.getItem().remove();
                 game.heal().addCharge(p);
@@ -202,14 +227,15 @@ public class PlayerListener implements Listener {
     @EventHandler
     public void onConsume(PlayerItemConsumeEvent event) {
         Player p = event.getPlayer();
-        Game game = plugin.manager().game();
+        Game game = plugin.manager().gameOf(p);
+        if (game == null) return;
         GamePlayer gp = game.get(p);
         if (gp == null) return;
         String oid = GameItems.oidOf(event.getItem());
         if (oid == null) return;
         event.setCancelled(true);
-        if (oid.equals(GameItems.GAPPLE)) {
-            GameItems.consumeOne(p, GameItems.GAPPLE);
+        if (oid.equals(GameItems.GAPPLE) && gp.state == PlayerState.LIVE
+            && GameItems.consumeOne(p, GameItems.GAPPLE)) {
             game.applyApple(gp);
             p.sendMessage(game.prefix() + msg.t("&6金苹果: &a永久+2HP &7(上限+5)"));
         }
@@ -218,35 +244,37 @@ public class PlayerListener implements Listener {
     @EventHandler
     public void onFood(FoodLevelChangeEvent event) {
         if (!(event.getEntity() instanceof Player)) return;
-        GamePlayer gp = plugin.manager().game().get((Player) event.getEntity());
-        if (gp == null) return;
+        if (plugin.manager().gameOf((Player) event.getEntity()) == null) return;
         event.setCancelled(true);
     }
 
     @EventHandler
     public void onHeld(PlayerItemHeldEvent event) {
-        GamePlayer gp = plugin.manager().game().get(event.getPlayer());
-        if (gp != null) {
-            gp.drawing = false;
-        }
+        Game game = plugin.manager().gameOf(event.getPlayer());
+        if (game != null) game.get(event.getPlayer()).drawing = false;
     }
 
     @EventHandler
     public void onInventoryClose(InventoryCloseEvent event) {
         if (!(event.getPlayer() instanceof Player)) return;
-        GamePlayer gp = plugin.manager().game().get((Player) event.getPlayer());
-        if (gp != null) {
-            gp.guiOpen = false;
-        }
+        Player p = (Player) event.getPlayer();
+        Game game = plugin.manager().gameOf(p);
+        if (game != null) game.get(p).guiOpen = false;
     }
 
     @EventHandler
     public void onProjectileLaunch(ProjectileLaunchEvent event) {
-        plugin.manager().game().bow().onLaunch(event);
+        Game game = shooterGame(event.getEntity().getShooter());
+        if (game != null) game.bow().onLaunch(event);
     }
 
     @EventHandler
     public void onProjectileHit(ProjectileHitEvent event) {
-        plugin.manager().game().bow().onProjectileHit(event);
+        Game game = shooterGame(event.getEntity().getShooter());
+        if (game != null) game.bow().onProjectileHit(event);
+    }
+
+    private Game shooterGame(ProjectileSource shooter) {
+        return shooter instanceof Player ? plugin.manager().gameOf((Player) shooter) : null;
     }
 }

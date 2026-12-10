@@ -19,6 +19,7 @@ import org.bukkit.scoreboard.Objective;
 import org.bukkit.scoreboard.Scoreboard;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,10 @@ public class ScoreboardRenderer {
         fmtTime = yml.getString("format.time", fmtTime);
         fmtDate = yml.getString("format.date", fmtDate);
         after = yml.getStringList("after");
+    }
+
+    public void forget(UUID uuid) {
+        lastLines.remove(uuid);
     }
 
     public void renderAll(Game game) {
@@ -129,12 +134,10 @@ public class ScoreboardRenderer {
 
     private List<String> playersInfo(Game game) {
         List<String> out = new ArrayList<>();
-        for (TeamColor color : TeamColor.values()) {
-            Team team = game.teams().get(color);
-            if (team == null) continue;
-            for (GamePlayer gp : team.members) {
-                out.add(stateLine(game, gp));
-            }
+        List<GamePlayer> roster = new ArrayList<>(game.allPlayers());
+        roster.sort(Comparator.comparing(gp -> gp.name, String.CASE_INSENSITIVE_ORDER));
+        for (GamePlayer gp : roster) {
+            if (gp.team != null) out.add(stateLine(game, gp));
         }
         return out;
     }
@@ -159,11 +162,13 @@ public class ScoreboardRenderer {
                 template = live;
                 break;
         }
-        String teamColor = lang.teamColor(gp.team.color);
+        TeamColor visibleColor = game.phase() == Game.Phase.ENDED ? gp.team.color : gp.jersey;
+        String teamColor = visibleColor == null ? "&7" : lang.teamColor(visibleColor);
+        vars.put("playername", gp.name);
         String playerColor = game.isTruthPink(gp) ? "&d" : teamColor;
         vars.put("team_color", teamColor);
-        vars.put("team_simple", lang.teamSimple(gp.team.color));
-        vars.put("teamname", lang.teamName(gp.team.color));
+        vars.put("team_simple", visibleColor == null ? "?" : lang.teamSimple(visibleColor));
+        vars.put("teamname", visibleColor == null ? "?" : lang.teamName(visibleColor));
         String teamFormat = TextUtil.replace(fmtTeam, vars);
         if (gp.state == PlayerState.LIVE) {
             StringBuilder sb = new StringBuilder();
@@ -203,7 +208,7 @@ public class ScoreboardRenderer {
         List<String> last = lastLines.get(p.getUniqueId());
         if (last != null && last.equals(lines)) return;
         Scoreboard board = p.getScoreboard();
-        if (board == null || board == Bukkit.getScoreboardManager().getMainScoreboard()) {
+        if (last == null || board == null || board == Bukkit.getScoreboardManager().getMainScoreboard()) {
             board = Bukkit.getScoreboardManager().getNewScoreboard();
             p.setScoreboard(board);
         }

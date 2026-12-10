@@ -52,6 +52,7 @@ public class BowModule {
                 game.bars().push(p, msg.t("&c弓冷却中..."), 40, null);
                 return true;
             }
+            if (game.events().isWeakArrow()) GameItems.prioritizeTemporaryArrows(p);
             gp.drawing = true;
             return false;
         }

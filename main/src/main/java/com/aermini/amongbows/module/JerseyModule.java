@@ -30,14 +30,9 @@ public class JerseyModule {
             return true;
         }
         if (!GameItems.consumeOne(p, "jersey_" + color.id)) return false;
-        TeamColor previous = gp.jersey;
-        equipArmor(gp, color);
-        gp.jersey = color;
+        changeJersey(gp, p, color);
+        gp.choseJersey = true;
         gp.jerseyCdUntil = now + 5000L;
-        if (previous != null && previous != color) {
-            p.getInventory().addItem(GameItems.jersey(previous));
-            p.updateInventory();
-        }
         p.sendMessage(game.prefix() + msg.t("&f你换上了 ") + game.lang().teamColor(color) + game.lang().teamName(color) + msg.t("队服"));
         return true;
     }
@@ -45,11 +40,19 @@ public class JerseyModule {
     public void forceWear(GamePlayer gp, TeamColor color) {
         if (gp.jersey == color) return;
         Player p = gp.player();
-        if (p != null) {
-            GameItems.consumeOne(p, "jersey_" + color.id);
-        }
+        if (p == null) return;
+        GameItems.consumeOne(p, "jersey_" + color.id);
+        changeJersey(gp, p, color);
+    }
+
+    private void changeJersey(GamePlayer gp, Player p, TeamColor color) {
+        TeamColor previous = gp.jersey;
         equipArmor(gp, color);
         gp.jersey = color;
+        if (previous != null && previous != color) {
+            p.getInventory().addItem(GameItems.jersey(previous));
+            p.updateInventory();
+        }
     }
 
     private void equipArmor(GamePlayer gp, TeamColor color) {

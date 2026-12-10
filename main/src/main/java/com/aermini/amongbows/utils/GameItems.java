@@ -23,6 +23,7 @@ public class GameItems {
     public static final String AMULET = "amulet";
     public static final String SKILLPACK = "skillpack";
     public static final String ARROWPACK = "arrowpack";
+    public static final String TEMP_ARROW = "temp_arrow";
 
     private static final Map<String, String> NAME_TO_OID = new HashMap<>();
     private static final Map<String, Integer> LIMITS = new HashMap<>();
@@ -167,25 +168,36 @@ public class GameItems {
         return n;
     }
 
-    public static void addArrows(Player p, int n) {
-        Map<Integer, ItemStack> overflow = p.getInventory().addItem(new ItemStack(Material.ARROW, n));
-        for (ItemStack rest : overflow.values()) {
-            p.getWorld().dropItemNaturally(p.getLocation(), rest);
+    public static int giveTemporaryArrows(Player p, int amount) {
+        ItemStack stack = named(Material.ARROW, "&e临时箭矢", "&7弱箭事件结束后消失");
+        NAME_TO_OID.put(stack.getItemMeta().getDisplayName(), TEMP_ARROW);
+        stack.setAmount(amount);
+        ItemStack leftover = p.getInventory().addItem(stack).get(0);
+        return leftover == null ? 0 : leftover.getAmount();
+    }
+
+    public static void clearTemporaryArrows(Player p) {
+        ItemStack[] contents = p.getInventory().getContents();
+        for (int i = 0; i < contents.length; i++) {
+            if (TEMP_ARROW.equals(oidOf(contents[i]))) p.getInventory().setItem(i, null);
         }
     }
 
-    public static void removeArrows(Player p, int n) {
-        ItemStack[] contents = p.getInventory().getContents();
-        for (int i = 0; i < contents.length && n > 0; i++) {
-            ItemStack item = contents[i];
-            if (item == null || item.getType() != Material.ARROW) continue;
-            int take = Math.min(n, item.getAmount());
-            n -= take;
-            if (take >= item.getAmount()) {
-                p.getInventory().setItem(i, null);
-            } else {
-                item.setAmount(item.getAmount() - take);
+    public static void prioritizeTemporaryArrows(Player p) {
+        ItemStack[] slots = p.getInventory().getContents();
+        // 1.12 bows prefer the off-hand, then storage slots. 1.8 only scans storage.
+        int vanillaSlot = slots.length > 40 && slots[40] != null && slots[40].getType() == Material.ARROW ? 40 : -1;
+        if (vanillaSlot == 40 && TEMP_ARROW.equals(oidOf(slots[40]))) return;
+        for (int i = 0; i < Math.min(36, slots.length); i++) {
+            ItemStack stack = slots[i];
+            if (stack == null || stack.getType() != Material.ARROW) continue;
+            if (vanillaSlot < 0) vanillaSlot = i;
+            if (!TEMP_ARROW.equals(oidOf(stack))) continue;
+            if (i != vanillaSlot) {
+                p.getInventory().setItem(i, slots[vanillaSlot]);
+                p.getInventory().setItem(vanillaSlot, stack);
             }
+            return;
         }
     }
 

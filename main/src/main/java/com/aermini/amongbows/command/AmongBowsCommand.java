@@ -24,8 +24,17 @@ public class AmongBowsCommand implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        Game game = plugin.manager().game();
         String sub = args.length > 0 ? args[0].toLowerCase() : "help";
+        Game joined = sender instanceof Player ? plugin.manager().gameOf((Player) sender) : null;
+        Game game = joined != null ? joined : plugin.manager().game();
+        if (args.length > 1 && (sub.equals("start") || sub.equals("stop") || sub.equals("list"))) {
+            Game selected = plugin.manager().game(args[1]);
+            if (selected == null) {
+                sender.sendMessage(game.prefix() + msg.t("&c未找到地图: " + args[1]));
+                return true;
+            }
+            game = selected;
+        }
         switch (sub) {
             case "join": {
                 if (!(sender instanceof Player)) return true;
@@ -45,7 +54,7 @@ public class AmongBowsCommand implements CommandExecutor {
             }
             case "guess": {
                 if (!(sender instanceof Player)) return true;
-                plugin.manager().game().guess().open((Player) sender);
+                if (joined != null) joined.guess().open((Player) sender);
                 return true;
             }
             case "start": {
@@ -53,7 +62,7 @@ public class AmongBowsCommand implements CommandExecutor {
                     sender.sendMessage(game.prefix() + msg.t("&c没有权限"));
                     return true;
                 }
-                if (game.phase() != Game.Phase.WAITING) {
+                if (!game.acceptsPlayers()) {
                     sender.sendMessage(game.prefix() + msg.t("&c当前阶段无法开始"));
                     return true;
                 }
@@ -61,8 +70,7 @@ public class AmongBowsCommand implements CommandExecutor {
                     sender.sendMessage(game.prefix() + msg.t("&c至少需要2名玩家"));
                     return true;
                 }
-                game.maybeStartCountdown();
-                if (game.phase() == Game.Phase.COUNTDOWN) {
+                if (game.forceStart()) {
                     game.broadcast(game.prefix() + msg.t("&a管理员强制开始了游戏"));
                 }
                 return true;
